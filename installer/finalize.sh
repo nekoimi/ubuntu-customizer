@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs in Alpine only, AFTER explicit confirmation, write and readback.
+# Runs in Alpine only, AFTER interactive/unattended authorization, write and readback.
 set -Eeuo pipefail
 finalize_stage='Checking finalization prerequisites'
 finalize_error_reported=0

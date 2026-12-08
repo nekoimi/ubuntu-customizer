@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline whole-disk installer. Discovery and confirmation precede every write."""
+"""Offline whole-disk installer with interactive and explicitly enabled unattended modes."""
 import argparse
 from collections import deque
 from contextlib import contextmanager
@@ -543,7 +543,7 @@ def write_image(fd, image, expected_bytes, expected_hash):
         raise Refusal("Disk readback SHA256 mismatch")
 
 
-def main(*, check_tools_only=False):
+def main(*, check_tools_only=False, unattended=False):
     installation_stage("Checking Live installer prerequisites")
     if os.geteuid() != 0:
         raise Refusal("Root required inside Alpine Live")
@@ -551,8 +551,17 @@ def main(*, check_tools_only=False):
     if check_tools_only:
         print("Alpine Live installer tools checked; no disks accessed.")
         return
-    installation_stage("Waiting for installer start confirmation")
-    welcome()
+    if unattended:
+        if not shutil.which("poweroff"):
+            raise Refusal("Missing poweroff command; unattended installation cannot start")
+        interaction_panel("UNATTENDED INSTALLATION", [
+            "Automatically installing to the LARGEST eligible internal disk.",
+            "ALL DATA on that disk will be erased. No input is required.",
+            "The machine will power off only after installation checks succeed.",
+        ], color="31")
+    else:
+        installation_stage("Waiting for installer start confirmation")
+        welcome()
     installation_stage("Validating installation media and manifest")
     manifest = json.loads((PAYLOAD / "manifest.json").read_text())
     validate_manifest(manifest)
@@ -565,9 +574,19 @@ def main(*, check_tools_only=False):
         raise Refusal("Compressed payload SHA256 mismatch")
     sp.run(["zstd", "--test", "--", str(image)], check=True)
     installation_stage("Discovering and selecting target disk")
-    selected = select_disk(discover(manifest["raw_bytes"]))
-    installation_stage("Waiting for disk erasure confirmation", disk=selected["path"])
-    confirm(selected)  # The ONLY destructive confirmation. Nothing above writes a target.
+    disks = discover(manifest["raw_bytes"])
+    if unattended:
+        if not disks:
+            raise Refusal("No eligible disk. USB, removable, busy, read-only and incompatible disks are excluded.")
+        selected = disks[0]  # discover() sorts eligible disks largest first, as in interactive mode.
+        installation_stage("Automatically selected largest eligible disk", disk=selected["path"])
+        print(f"Target: {selected['path']}; size={selected['size']} bytes; "
+              f"model={selected.get('model') or '-'}; serial={selected.get('serial') or '-'}", flush=True)
+    else:
+        selected = select_disk(disks)
+        installation_stage("Waiting for disk erasure confirmation", disk=selected["path"])
+        confirm(selected)
+    # No target writes before this point in either mode.
     installation_stage("Revalidating and opening confirmed target disk")
     revalidate(selected, manifest["raw_bytes"])
     fd = os.open(selected["path"], os.O_RDWR | os.O_EXCL | os.O_CLOEXEC)
@@ -598,6 +617,15 @@ def main(*, check_tools_only=False):
     sp.run(["bash", "/usr/local/lib/ubuntu-customizer/finalize.sh", selected["path"], manifest["build_id"],
             target_user, target_distro, target_version],
            env=finalize_env, check=True)
+    if unattended:
+        interaction_panel("[SUCCESS] INSTALLATION COMPLETE", [
+            f"  Installed disk : {selected['path']}",
+            f"  Build ID       : {manifest['build_id']}",
+            "",
+            "Installation checks and target filesystem unmounts succeeded.",
+            "The machine will now power off. Remove the installation USB before powering on.",
+        ], color="32")
+        return
     interaction_panel("[SUCCESS] INSTALLATION COMPLETE", [
         f"  Installed disk : {selected['path']}",
         f"  Build ID       : {manifest['build_id']}",
@@ -621,7 +649,7 @@ def main(*, check_tools_only=False):
     ], color="32")
 
 
-def run_installer():
+def run_installer(*, unattended=False):
     global SESSION
     try:
         SESSION = InstallationReport()
@@ -630,11 +658,22 @@ def run_installer():
         with SESSION.capture():
             print(f"Installation log: {SESSION.log_path}", flush=True)
             try:
-                main()
+                main(unattended=unattended)
             except (Exception, KeyboardInterrupt) as caught:
                 error = caught
         if SESSION.capture_error is not None:
             print(f"Installation log write failed: {SESSION.capture_error}", file=sys.stderr)
+            if unattended and error is None:
+                error = SESSION.capture_error
+        if error is None and unattended:
+            try:
+                # capture() has drained and closed its log. finalize.sh already
+                # requires successful unmounts before returning success.
+                installation_stage("Powering off after successful unattended installation")
+                sp.run(["sync"], check=True)
+                sp.run(["poweroff"], check=True)
+            except (Exception, KeyboardInterrupt) as caught:
+                error = caught
         if error is not None:
             with SESSION.log_path.open("a", encoding="utf-8") as log:
                 traceback.print_exception(type(error), error, error.__traceback__, file=log)
@@ -649,9 +688,12 @@ def run_installer():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-tools", action="store_true", help="Check Live tool availability only; do not access disks")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check-tools", action="store_true", help="Check Live tool availability only; do not access disks")
+    mode.add_argument("--unattended", action="store_true",
+                      help="Automatically erase the largest eligible disk, install and power off on success")
     args = parser.parse_args()
     if args.check_tools:
         main(check_tools_only=True)
     else:
-        sys.exit(run_installer())
+        sys.exit(run_installer(unattended=args.unattended))

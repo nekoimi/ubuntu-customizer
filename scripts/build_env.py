@@ -14,7 +14,8 @@ else:
 LOCAL_ENV = Path(__file__).resolve().parents[1] / "config/local.env"
 PROXY_KEYS = ("http_proxy", "https_proxy", "no_proxy")
 NTFY_KEYS = ("NTFY_URL", "NTFY_TOPIC", "NTFY_TOKEN")
-ALLOWED_KEYS = {"INITIAL_PASSWORD", "UBUNTU_INITIAL_PASSWORD", *PROXY_KEYS, *(key.upper() for key in PROXY_KEYS), *NTFY_KEYS}
+ALLOWED_KEYS = {"INITIAL_PASSWORD", "UBUNTU_INITIAL_PASSWORD", "UNATTENDED_INSTALL",
+                *PROXY_KEYS, *(key.upper() for key in PROXY_KEYS), *NTFY_KEYS}
 
 
 def read_local_env(path):
@@ -26,7 +27,7 @@ def read_local_env(path):
             key, separator, raw = line.partition("=")
             key = key.strip()
             if not separator or key not in ALLOWED_KEYS:
-                raise ValueError("local.env accepts only password, HTTP_PROXY / HTTPS_PROXY / NO_PROXY and NTFY_URL / NTFY_TOPIC / NTFY_TOKEN settings")
+                raise ValueError("local.env accepts only password, UNATTENDED_INSTALL, HTTP_PROXY / HTTPS_PROXY / NO_PROXY and NTFY_URL / NTFY_TOPIC / NTFY_TOKEN settings")
             words = shlex.split(raw, comments=True)
             if len(words) > 1:
                 raise ValueError("local.env values must be single shell-quoted values")
@@ -40,6 +41,14 @@ def password_input(env, path):
     if not value or any(char in value for char in "\r\n\x00"):
         raise ValueError("Provide a nonempty single-line initial password via Secret or local.env")
     return value
+
+
+def unattended_install(env, path=LOCAL_ENV):
+    local = read_local_env(path)
+    value = env.get("UNATTENDED_INSTALL", local.get("UNATTENDED_INSTALL", "false"))
+    if value.lower() not in ("true", "false"):
+        raise ValueError("UNATTENDED_INSTALL must be true or false")
+    return value.lower() == "true"
 
 
 def ntfy_settings(env, path=LOCAL_ENV):

@@ -24,9 +24,10 @@ class Profiles(unittest.TestCase):
     def test_packaging_produces_target_iso_and_valid_shared_manifest(self):
         from contextlib import nullcontext
         from image_builder import packaging
-        for distro in ('ubuntu', 'debian'):
-            with self.subTest(distro=distro), tempfile.TemporaryDirectory() as folder:
+        for distro, unattended in (('ubuntu', False), ('debian', False), ('ubuntu', True), ('debian', True)):
+            with self.subTest(distro=distro, unattended=unattended), tempfile.TemporaryDirectory() as folder:
                 build = Build.__new__(Build)
+                build.unattended_install = unattended
                 build.config, build.target = load_config(ROOT / 'config/host.json', ROOT / f'profiles/{distro}-server.json')
                 build.work = Path(folder) / 'work'
                 build.release = Path(folder) / 'release'
@@ -34,7 +35,8 @@ class Profiles(unittest.TestCase):
                 build.release.mkdir()
                 build.id = 'package-test'
                 build.details = {'distro': distro, 'version': build.target.version,
-                                 'username': distro, 'architecture': 'amd64', 'build_id': build.id}
+                                 'username': distro, 'architecture': 'amd64', 'build_id': build.id,
+                                 'unattended_install': unattended}
                 build.checks = {}
                 build.note = Mock()
                 build.progress = Mock(side_effect=lambda *args: nullcontext())
@@ -56,6 +58,12 @@ class Profiles(unittest.TestCase):
                 installer.validate_manifest(manifest)
                 self.assertEqual(manifest['distro'], distro)
                 self.assertEqual(manifest['payload'], 'system.img.zst')
+                self.assertIs(manifest['unattended_install'], unattended)
+                menu = (build.work / 'iso/boot/grub/grub.cfg').read_text()
+                self.assertEqual('UNATTENDED: ERASES LARGEST' in menu, unattended)
+                build.configure_installer_console(build.work / 'live')
+                console = (build.work / 'live/usr/local/sbin/installer-console').read_text()
+                self.assertEqual('installer.py --unattended' in console, unattended)
                 self.assertTrue((build.work / 'iso/payload/system.img.zst').is_file())
                 self.assertNotIn('config/local.env', manifest['input_sha256'])
                 self.assertIn(f'distros/{distro}/{build.target.version}/sources.sh',

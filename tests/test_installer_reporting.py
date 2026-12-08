@@ -96,7 +96,7 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 report_type = module.InstallationReport
 module.InstallationReport = lambda: report_type(pathlib.Path(sys.argv[2]))
-def fail():
+def fail(**kwargs):
     module.installation_stage("Checking test disk")
     print("Original tool failure", flush=True)
     raise RuntimeError("test command failed")

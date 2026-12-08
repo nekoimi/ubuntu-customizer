@@ -24,7 +24,7 @@ import urllib.parse
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / 'scripts'))
-from build_env import configure_proxy, password_input, proxy_secrets, ntfy_settings, NTFY_KEYS
+from build_env import configure_proxy, password_input, proxy_secrets, ntfy_settings, NTFY_KEYS, unattended_install
 from image_builder.config import load_config
 from image_builder.distros import target_for as target_for  # Compatibility for helper callers.
 
@@ -75,6 +75,8 @@ class Build(AlpineISO):
         self.checks = {}
         self.details = {"build_id": self.id, "architecture": "amd64", "distro": self.target.name, "version": self.target.version, "username": self.config["username"], "manual_acceptance": "pending"}
         self.details['components'] = self.config['components']
+        self.unattended_install = unattended_install(os.environ)
+        self.details['unattended_install'] = self.unattended_install
         self.proxy_env = configure_proxy()
         self.ntfy_config = ntfy_settings(os.environ)
         for key in NTFY_KEYS:
@@ -186,6 +188,8 @@ class Build(AlpineISO):
         self.note("Build ID: " + self.id)
         self.note("Detailed log: " + str(self.work / "tools.log"))
         self.note("Preflight passed; private mount/PID/UTS/IPC namespaces; file-backed disks only")
+        self.note("Installer mode: " + ("UNATTENDED; automatically erases the largest eligible disk and powers off on success"
+                                       if self.unattended_install else "interactive; manual erasure confirmation"))
         for line in proxy_summary(self.proxy_env):
             self.note(line)
         self.checks["preflight"] = "passed"

@@ -12,6 +12,24 @@ from image_builder.core import REPO, alpine_mirrors, digest, download
 
 
 class AlpineISO:
+    def configure_installer_console(self, root):
+        arguments = " --unattended" if self.unattended_install else ""
+        console = root / "usr/local/sbin/installer-console"
+        console.parent.mkdir(parents=True, exist_ok=True)
+        console.write_text("#!/bin/sh\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+                           # inittab respawns tty1 after its recovery shell exits.
+                           # Never start another destructive installation in this boot.
+                           "if mkdir /run/ubuntu-customizer-installer-started; then\n"
+                           f"  if python3 /usr/local/lib/ubuntu-customizer/installer.py{arguments}; then\n"
+                           "    echo 'Live shell: follow the completion steps above.'\n"
+                           "  else\n"
+                           "    echo 'Installer stopped. Manual recovery shell; reboot only after unmounting disks.'\n"
+                           "  fi\n"
+                           "else\n"
+                           "  echo 'Installer already ran in this boot. Automatic retry disabled.'\n"
+                           "fi\nexec /bin/sh\n")
+        console.chmod(0o755)
+
     def install_alpine_packages(self, root, branch):
         if not re.fullmatch(r"v3\.[0-9]+", branch):
             raise ValueError("Invalid Alpine branch")
@@ -70,10 +88,7 @@ class AlpineISO:
                   "python3", "/usr/local/lib/ubuntu-customizer/installer.py", "--check-tools"],
                  label="Checking Alpine Live installer tools before ISO packaging")
         self.checks["alpine_installer_tools"] = "passed"
-        console = root / "usr/local/sbin/installer-console"
-        console.parent.mkdir(parents=True, exist_ok=True)
-        console.write_text("#!/bin/sh\nexport PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\nif python3 /usr/local/lib/ubuntu-customizer/installer.py; then\n  echo 'Live shell: follow the completion steps above; run reboot when ready.'\nelse\n  echo 'Installer stopped. Manual recovery shell; reboot only after unmounting disks.'\nfi\nexec /bin/sh\n")
-        console.chmod(0o755)
+        self.configure_installer_console(root)
         (root / "etc/inittab").write_text("::sysinit:/sbin/openrc sysinit\n::wait:/sbin/openrc boot\n::wait:/sbin/openrc default\ntty1::respawn:/usr/local/sbin/installer-console\ntty2::respawn:/bin/sh\n::ctrlaltdel:/sbin/reboot\n::shutdown:/sbin/openrc shutdown\n")
         self.run(["chroot", root, "rc-update", "add", "devfs", "sysinit"])
         self.run(["chroot", root, "rc-update", "add", "mdev", "sysinit"])
@@ -151,7 +166,9 @@ class AlpineISO:
         (payload / "SHA256SUMS").write_text(self.details["compressed_sha256"] + "  system.img.zst\n")
         (iso / "UBUNTU_CUSTOMIZER_MEDIA").write_text(self.id + "\n")
         (iso / "boot/grub").mkdir(parents=True)
-        (iso / "boot/grub/grub.cfg").write_text(f'set timeout=3\nset default=0\nmenuentry "Install customized {self.target.name} {self.target.version} Server (erases selected disk after confirmation)" {{\n linux /boot/vmlinuz console=tty0\n initrd /boot/initramfs\n}}\n')
+        mode = ("UNATTENDED: ERASES LARGEST ELIGIBLE DISK, THEN POWERS OFF" if self.unattended_install
+                else "erases selected disk after confirmation")
+        (iso / "boot/grub/grub.cfg").write_text(f'set timeout=3\nset default=0\nmenuentry "Install customized {self.target.name} {self.target.version} Server ({mode})" {{\n linux /boot/vmlinuz console=tty0\n initrd /boot/initramfs\n}}\n')
         shutil.copyfile(REPO / "LICENSE", iso / "LICENSE")
         # Package copyright notices accompany the installed system; Alpine notices remain in live root.
         output = self.release / (self.target.iso_name + ".partial")

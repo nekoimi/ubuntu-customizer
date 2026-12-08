@@ -24,6 +24,7 @@ Examples:
 
 Password: config/local.env INITIAL_PASSWORD (legacy UBUNTU_INITIAL_PASSWORD accepted).
 Build proxy: HTTP_PROXY / HTTPS_PROXY / NO_PROXY in config/local.env or environment.
+Unattended install: UNATTENDED_INSTALL=true in config/local.env (default false).
 Default ISO: /srv/ubuntu-customizer/releases/<build-id>/ubuntu-custom-server.iso
 EOF
 }
@@ -32,7 +33,7 @@ as_root() {
         exec "$@"
     fi
     command -v sudo >/dev/null || { echo 'sudo is required, or run this command as root.' >&2; exit 1; }
-    exec sudo --preserve-env=INITIAL_PASSWORD,UBUNTU_INITIAL_PASSWORD,HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy,NTFY_URL,NTFY_TOPIC,NTFY_TOKEN -- "$@"
+    exec sudo --preserve-env=INITIAL_PASSWORD,UBUNTU_INITIAL_PASSWORD,UNATTENDED_INSTALL,HTTP_PROXY,HTTPS_PROXY,NO_PROXY,http_proxy,https_proxy,no_proxy,NTFY_URL,NTFY_TOPIC,NTFY_TOKEN -- "$@"
 }
 command=${1:-build}
 if (($#)); then shift; fi
